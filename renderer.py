@@ -20,6 +20,8 @@ THEMES['luminous_day'] = dict(bg=PORCELAIN,card='#FFFFFF',line='#AEB9CD',text='#
                              muted='#42516A',primary='#225C96',secondary='#614487',
                              warm='#875413',memory='#166C59')
 THEMES['luminous_classic_day'] = THEMES['luminous_day']
+THEMES['limits'] = THEMES['luminous']
+THEMES['limits_day'] = THEMES['luminous_day']
 RED='#FF8B98'
 
 @lru_cache(maxsize=80)
@@ -1215,14 +1217,14 @@ def overview_content_card(p,content,box,landscape,*,surface_box=None):
             p.text(text_x,y+68,'СЕЙЧАС ИГРАЕТ',13,p.c['memory'],True)
     return True
 
-def render(metrics,weather,history,page='overview',rotation=90,now=None,alert='',media=None,theme='night',brand_name='Мой компьютер',overview_content=None,animation=None):
+def render(metrics,weather,history,page='overview',rotation=90,now=None,alert='',media=None,theme='night',brand_name='Мой компьютер',overview_content=None,animation=None,*,limits=None):
     now=now or datetime.now();metrics=metrics if isinstance(metrics,dict) else {};weather=weather if isinstance(weather,dict) else {}
     history=history if isinstance(history,dict) else {};media=media if isinstance(media,dict) else {};landscape=rotation in (90,270)
     p=Painter(480 if landscape else 320,320 if landscape else 480,theme)
     if p.theme in LUMINOUS_THEMES:
         from luminous import draw
         draw(p, page, metrics, weather, history, now, media, brand_name,
-             landscape, overview_content, animation, alert)
+             landscape, overview_content, animation, alert, limits=limits)
     else:
         header(p,page,now,brand_name)
         if page in ('clock','media') or (page=='gaming' and number(metrics.get('fps')) is not None):

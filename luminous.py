@@ -5,13 +5,14 @@ from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageOps
 
-from glass_material import LUMINOUS_BOTTOM_THEMES, LUMINOUS_DAY_THEMES, bezel_fade, overview_strip
+from glass_material import LIMIT_THEMES, LUMINOUS_BOTTOM_THEMES, LUMINOUS_DAY_THEMES, bezel_fade, overview_strip
 from renderer import (
     _DAY_NAMES_RU, _draw_month,
     _uptime_label, _weather_reading, compact_weather_description, hardware_icon,
     header, load_color, number, overview, overview_content_card, short_model, temperature_color, value, video_memory,
 )
 from weather_scene import draw_scene, sky_kind, sky_panorama
+from luminous_limits import draw_limits
 from luminous_music import draw_music, draw_music_peek
 
 
@@ -222,14 +223,16 @@ def _overview_hardware(p, box, kind, m):
     _meter(p, left, y2-9, width, load, ink)
 
 
-def _overview_top(p, m, weather, landscape, content, phase):
+def _overview_top(p, m, weather, landscape, content, phase, now, limits):
     if landscape:
         hero = (0, 0, 178, p.h)
         cpu, gpu, ram = (189, _OVERVIEW_HEADER, p.w, 144), (189, 144, p.w, 235), (189, 235, p.w, p.h)
     else:
         hero = (0, 0, p.w, 205)
         cpu, gpu, ram = (0, 205, p.w, 297), (0, 297, p.w, 389), (0, 389, p.w, p.h)
-    if isinstance(content, dict) and content.get('kind') in ('gaming', 'media'):
+    if p.theme in LIMIT_THEMES:
+        _sky_tile(p, hero, weather, phase, landscape, flush=True, limits=limits or {}, now=now)
+    elif isinstance(content, dict) and content.get('kind') in ('gaming', 'media'):
         x, _, x2, y2 = hero
         if content['kind'] == 'media':
             draw_music_peek(p,(x,_OVERVIEW_HEADER,x2,y2),content,landscape)
@@ -250,7 +253,25 @@ def _overview_top(p, m, weather, landscape, content, phase):
         _overview_hardware(p, box, kind, m)
 
 
-def _sky_tile(p, box, weather, phase=None, tall=False, *, flush=False):
+def _weather_with_limits(p, weather, now, limits, tall, light):
+    fg, soft = (p.c['text'], p.c['muted']) if light else ('#FCFAF7', '#E0DEE4')
+    p.fit(17, 63, weather.get('city') or 'Погода', 145 if tall else 155, 22, fg, True)
+    _weather_reading(p, 16, 88, value(weather.get('temperature')), 138, 71 if tall else 67, fg)
+    p.fit(17, 149 if tall else 145, compact_weather_description(weather.get('description')),
+          144 if tall else 128, 18, fg, True)
+    notes = (
+        ('Ощущается', value(weather.get('feels_like'), '°')),
+        ('Ветер', value(weather.get('wind_kmh'), ' км/ч')),
+    )
+    for index, (label, reading) in enumerate(notes):
+        if index == 1 and weather.get('stale') and number(weather.get('temperature')) is not None:
+            label, reading = 'Из кэша', ''
+        if reading != '—':
+            p.fit(17, (174 if tall else 169) + 15 * index, f'{label} {reading}'.rstrip(), 130, 12, soft)
+    draw_limits(p, 10 if tall else 151, 244 if tall else 131, limits, now, light)
+
+
+def _sky_tile(p, box, weather, phase=None, tall=False, *, flush=False, limits=None, now=None):
     x, y, x2, y2 = box
     width, height = x2-x, y2-y
     code = number(weather.get('weather_code'))
@@ -265,15 +286,22 @@ def _sky_tile(p, box, weather, phase=None, tall=False, *, flush=False):
     tile = sky_panorama(2*sky_width, 2*height, kind, day, 2*top, tall,
                         light=light, full_sky=full_sky).copy()
     # Keep the moving scene separate from the text and from the desktop canvas.
-    sw = min(width-8, 154 if tall else 162)
+    sw = min(width-8, 154 if tall else 162) if limits is None else (96 if tall else 143)
     sh = round(sw * 152 / 240)
     art = draw_scene(kind, day, number(phase), sw*2, sh*2)
     if art is not None:
-        sx = (width-sw-4)*2
-        sy = (height-49-sh if tall else top + round((height-top-sh)*.40))*2
+        if limits is None:
+            sx = (width-sw-4)*2
+            sy = (height-49-sh if tall else top + round((height-top-sh)*.40))*2
+        else:
+            sx = (width-sw-12)*2
+            sy = 390 if tall else 93
         tile.paste(art, (sx, sy), art)
     mask = None if flush else bezel_fade(p.w, p.h, box)
     p.im.paste(tile, (2*x, 2*y), mask)
+    if limits is not None:
+        _weather_with_limits(p, weather, now, limits, tall, light)
+        return
     y += top
     fg, soft = (p.c['text'], p.c['muted']) if light else ('#FCFAF7', '#E0DEE4')
     p.fit(x+17, y+10, weather.get('city') or 'Погода', width-34, 22, fg, True)
@@ -453,7 +481,7 @@ def _game(p, m, landscape):
         _compute_card(p, box, key, m)
 
 
-def draw(p, page, metrics, weather, history, now, media, brand, landscape, content, animation, alert):
+def draw(p, page, metrics, weather, history, now, media, brand, landscape, content, animation, alert, *, limits=None):
     if page in ('graphs', 'thermal'):
         _graphs(p, metrics, history, landscape, page == 'thermal')
     elif page == 'weather':
@@ -469,5 +497,5 @@ def draw(p, page, metrics, weather, history, now, media, brand, landscape, conte
         header(p, 'overview', now, brand, alert)
         return
     else:
-        _overview_top(p, metrics, weather, landscape, content, animation)
+        _overview_top(p, metrics, weather, landscape, content, animation, now, limits)
     _header(p, page, now, brand, alert)

@@ -24,6 +24,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageTk
 import psutil
 
 from display import DisplayWorker
+from glass_material import LIMIT_THEMES
 from renderer import render, speed, value, number, Painter, hardware_badge, short_model, hardware_vendor
 from weather_scene import sky_kind
 from mac_widgets import (PillButton, SidebarButton, RoundedPanel, SlimScrollbar,
@@ -32,6 +33,7 @@ from app_icon import ICON_ICO, icon_image
 from autostart import is_elevated, sync as sync_autostart
 from resources import resource_root
 from telemetry import Telemetry
+from usage_limits import MAX_AGE_SECONDS, REFRESH_SECONDS, read_weekly
 from weather import WeatherService
 
 
@@ -46,10 +48,11 @@ PAGES = {
     "media": "Музыка",
     "gaming": "Игра",
 }
-THEMES = {"luminous": "Сияние", "luminous_classic": "Сияние · погода снизу",
+THEMES = {"limits": "Лимиты", "luminous": "Сияние", "luminous_classic": "Сияние · погода снизу",
           "auto": "Автоматически", "day": "Дневная", "night": "Ночная"}
 LUMINOUS_MODES = {"auto": "Авто", "day": "День", "night": "Ночь"}
-LUMINOUS_DAY_VARIANT = {"luminous": "luminous_day", "luminous_classic": "luminous_classic_day"}
+LUMINOUS_DAY_VARIANT = {"luminous": "luminous_day", "luminous_classic": "luminous_classic_day",
+                        "limits": "limits_day"}
 UI_PALETTES = {
     "luminous": dict(bg="#111624", side="#182137", panel="#1E2B43", panel_2="#283851",
                      border="#405472", text="#F7FAFF", muted="#BFCDE3",
@@ -73,13 +76,16 @@ UI_PALETTES["luminous_day"] = dict(
     accent_fill="#245D9B", selection="#DDE9FB", gpu="#63448F", ram="#166C5C",
 )
 UI_PALETTES["luminous_classic_day"] = UI_PALETTES["luminous_day"].copy()
+UI_PALETTES["limits"] = UI_PALETTES["luminous"].copy()
+UI_PALETTES["limits_day"] = UI_PALETTES["luminous_day"].copy()
 DEFAULTS = dict(
     city="Москва", latitude=55.7558, longitude=37.6173,
     rotation=90, brightness=100, night_brightness=18, night_mode=True,
     night_start=23, night_end=8, auto_pages=False, context_auto=True, page_seconds=20,
     port="AUTO", usb_enabled=True, cpu_alert=90, gpu_alert=85,
-    page="overview", theme="luminous", luminous_mode="auto", brand_name="Мой компьютер", autostart=True,
+    page="overview", theme="limits", luminous_mode="auto", brand_name="Мой компьютер", autostart=True,
 )
+USAGE_PROVIDERS = ("antigravity", "codex")
 WEATHER_ANIMATION_MS = 125
 BG = UI_PALETTES["night"]["bg"]
 PANEL = UI_PALETTES["night"]["panel"]
@@ -266,6 +272,7 @@ class App:
         self._sample_lock = threading.Lock()
         self._pending_sample = None
         self._pending_media = None
+        self._usage_samples = {}
         self.stop_event = threading.Event()
         self.settings = load_settings(DATA / "settings.json")
         self._ui_theme = effective_theme(self.settings)
@@ -312,6 +319,9 @@ class App:
         threading.Thread(target=self.sample_loop, daemon=True, name="Sensors").start()
         threading.Thread(target=self.weather_loop, daemon=True, name="Weather").start()
         threading.Thread(target=self.media_loop, daemon=True, name="Media").start()
+        for provider in USAGE_PROVIDERS:
+            threading.Thread(target=self.usage_loop, args=(provider,), daemon=True,
+                             name=f"Usage {provider}").start()
         if show_event is not None:
             threading.Thread(target=self._watch_show_event, daemon=True,
                              name="Show existing Aurora").start()
@@ -692,6 +702,33 @@ class App:
                 logging.debug("Медиасессия недоступна", exc_info=True)
             self.stop_event.wait(5)
 
+    def usage_loop(self, provider: str) -> None:
+        next_refresh = 0.0
+        was_available = None
+        while not self.stop_event.is_set():
+            if self.settings["theme"] != "limits" or time.monotonic() < next_refresh:
+                self.stop_event.wait(2)
+                continue
+            limit = read_weekly(provider)
+            sampled_at = time.monotonic()
+            delay = REFRESH_SECONDS
+            available = limit is not None and limit.resets_at.timestamp() > time.time()
+            if available:
+                with self._sample_lock:
+                    self._usage_samples[provider] = (sampled_at, limit)
+                delay = min(delay, max(15, limit.resets_at.timestamp() - time.time() + 2))
+            if was_available != available:
+                logging.info("Недельный лимит %s: %s", provider,
+                             "получен" if available else "недоступен")
+                was_available = available
+            next_refresh = sampled_at + delay
+
+    def _weekly_limits(self) -> dict:
+        now = time.monotonic()
+        with self._sample_lock:
+            return {provider: limit for provider, (sampled_at, limit) in self._usage_samples.items()
+                    if now - sampled_at < MAX_AGE_SECONDS}
+
     def _paint_navigation(self) -> None:
         for key, button in self.tabs.items():
             button.set_selected(key == self.page)
@@ -748,7 +785,7 @@ class App:
         self.root.after_idle(self._render_once)
 
     def _weather_animation_visible(self, weather: dict | None = None) -> bool:
-        """Animate only the visible bottom weather card on the overview."""
+        """Animate only the visible weather on the overview."""
         if self.page != "overview":
             return False
         if (self.root.state() == "withdrawn" and
@@ -758,7 +795,7 @@ class App:
         code = number(weather.get("weather_code")) if isinstance(weather, dict) else None
         if code is None or sky_kind(int(code)) == 'unknown':
             return False
-        if self.settings.get("context_auto"):
+        if self.settings.get("context_auto") and self._ui_theme not in LIMIT_THEMES:
             media = (self.media if time.monotonic() - self.last_media_sample <= 15
                      else {})
             if select_overview_content(self._current_metrics()[0], media) is not None:
@@ -869,6 +906,7 @@ class App:
             media = (self.media if time.monotonic() - getattr(self, "last_media_sample", 0.0) <= 15
                      else {})
             weather = self.weather.snapshot()
+            show_limits = self._ui_theme in LIMIT_THEMES and self.page == "overview"
             animate_weather = self._weather_animation_visible(weather)
             self._weather_animation = animate_weather
             frame = render(metrics, weather, self.history,
@@ -878,8 +916,9 @@ class App:
                            media=media, theme=self._ui_theme,
                            brand_name=self.settings["brand_name"],
                            overview_content=(select_overview_content(metrics, media)
-                                             if self.settings["context_auto"] else None),
-                           animation=time.monotonic() if animate_weather else None)
+                                             if self.settings["context_auto"] and not show_limits else None),
+                           animation=time.monotonic() if animate_weather else None,
+                           limits=self._weekly_limits() if show_limits else None)
             if self.settings["usb_enabled"] and not self.args.preview:
                 self.display.submit(frame)
             if self.root.state() != "withdrawn":
@@ -1561,7 +1600,7 @@ def main() -> None:
         import asyncio
 
         report = {
-            "version": "0.5.20",
+            "version": "0.5.21",
             "frozen": bool(getattr(sys, "frozen", False)),
             "elevated": is_elevated(),
             "resource_root": str(resource_root()),
@@ -1591,8 +1630,15 @@ def main() -> None:
         settings = load_settings(DATA / "settings.json")
         weather.set_location(settings["city"], settings["latitude"], settings["longitude"])
         weather.refresh()
+        theme = effective_theme(settings)
+        limits = None
+        if theme in LIMIT_THEMES:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=len(USAGE_PROVIDERS)) as pool:
+                limits = dict(zip(USAGE_PROVIDERS, pool.map(read_weekly, USAGE_PROVIDERS)))
         render(metrics, weather.snapshot(), {}, rotation=settings["rotation"],
-               theme=effective_theme(settings), brand_name=settings["brand_name"]).save(args.snapshot)
+               theme=theme, brand_name=settings["brand_name"], limits=limits).save(args.snapshot)
         print(json.dumps(metrics, ensure_ascii=False, indent=2))
         return
     if os.name == "nt":
@@ -1606,7 +1652,7 @@ def main() -> None:
     if already_running:
         return
     try:
-        logging.info("Запуск АВРОРЫ 0.5.20")
+        logging.info("Запуск АВРОРЫ 0.5.21")
         root = tk.Tk()
         if args.autostart:
             root.withdraw()

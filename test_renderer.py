@@ -1,13 +1,38 @@
 """Semantic and edge-case checks of the actual small-display layouts."""
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from collections import deque
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from PIL import ImageChops
 from renderer import Painter, render, value, THEMES, short_model
+from luminous_limits import _timer
+from usage_limits import WeeklyLimit
 
 
 class RendererTests(unittest.TestCase):
+    def test_weekly_countdown_uses_fixed_digit_columns(self):
+        columns = []
+        for hours in (2 * 24 + 5, 5 * 24 + 22):
+            painter = Mock()
+            _timer(painter, 151, 155, hours * 3600, 'text', 'muted')
+            columns.append([(call.args[0], str(call.args[2])) for call in painter.text.call_args_list])
+        self.assertEqual(columns[0], [(259, '2'), (269, 'д'), (284, '0'), (293, '5'), (302, 'ч')])
+        self.assertEqual(columns[1], [(259, '5'), (269, 'д'), (284, '2'), (293, '2'), (302, 'ч')])
+
+    def test_limits_keep_the_luminous_hardware_pixels(self):
+        now = datetime(2026, 12, 11, 12, tzinfo=timezone.utc)
+        weather = dict(city='Москва', temperature=-8, description='Пасмурно', weather_code=3)
+        metrics = dict(cpu_name='Ryzen 9 7950X', cpu_percent=64, gpu_percent=39,
+                       ram_percent=65, ram_used_gb=62, ram_total_gb=96)
+        limits = {'antigravity': WeeklyLimit(51, now + timedelta(days=2, hours=5)),
+                  'codex': WeeklyLimit(74, now + timedelta(days=5, hours=22))}
+        for rotation, hardware in ((0, (0, 205, 320, 480)), (90, (189, 53, 480, 320))):
+            for suffix in ('', '_day'):
+                kwargs = dict(now=now, rotation=rotation, animation=.2)
+                original = render(metrics, weather, {}, theme='luminous' + suffix, **kwargs)
+                updated = render(metrics, weather, {}, theme='limits' + suffix, limits=limits, **kwargs)
+                self.assertIsNone(ImageChops.difference(original.crop(hardware), updated.crop(hardware)).getbbox())
+
     def test_untrusted_values_cannot_freeze_the_renderer(self):
         for item in (None, 'broken', float('nan'), float('inf'), {}, True):
             self.assertEqual(value(item, '%'), '—')

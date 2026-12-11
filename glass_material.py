@@ -4,9 +4,10 @@ import math
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 
-LUMINOUS_DAY_THEMES = ('luminous_day', 'luminous_classic_day')
+LIMIT_THEMES = ('limits', 'limits_day')
+LUMINOUS_DAY_THEMES = ('luminous_day', 'luminous_classic_day', 'limits_day')
 LUMINOUS_BOTTOM_THEMES = ('luminous_classic', 'luminous_classic_day')
-LUMINOUS_THEMES = ('luminous', 'luminous_classic', *LUMINOUS_DAY_THEMES)
+LUMINOUS_THEMES = ('limits', 'luminous', 'luminous_classic', *LUMINOUS_DAY_THEMES)
 DAY_THEMES = ('day', *LUMINOUS_DAY_THEMES)
 PORCELAIN = '#F2F4F8'
 
