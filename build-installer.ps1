@@ -6,7 +6,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
-$version = '0.5.21'
+$version = '0.5.22'
 
 if (-not $SkipBuild) {
     & (Join-Path $root 'build.ps1') -Clean:$Clean

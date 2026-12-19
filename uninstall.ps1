@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$InstallDir = (Split-Path -Parent $PSScriptRoot),
+    [string]$InstallDir = (Join-Path $env:ProgramFiles 'Aurora Monitor'),
     [switch]$RemoveSettings
 )
 

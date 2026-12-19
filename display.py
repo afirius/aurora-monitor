@@ -18,6 +18,7 @@ import time
 from typing import Any
 
 import serial
+from usb_process import SerialProcess
 from serial.tools import list_ports
 from PIL import Image, ImageChops
 
@@ -220,7 +221,9 @@ class DisplayWorker:
     in ``status`` is the duration of the last completed serial frame transfer.
     """
 
-    def __init__(self, port: str = "AUTO", rotation: int = 90, brightness: int = 70, reset_on_connect: bool = True):
+    def __init__(self, port: str = "AUTO", rotation: int = 90, brightness: int = 70, reset_on_connect: bool = True,
+                 isolated: bool = False):
+        self._isolated = isolated
         self._reset_on_connect = reset_on_connect
         self._condition = threading.Condition()
         self._port = self._validate_port(port)
@@ -354,10 +357,14 @@ class DisplayWorker:
                         previous = None
 
                     if connection is None:
-                        device = _select_port(requested)
-                        connection = serial.Serial(
-                            device, _BAUD, timeout=1, write_timeout=1, rtscts=True
-                        )
+                        if self._isolated:
+                            connection = SerialProcess()
+                            device = connection.call("open", requested, timeout=10)
+                        else:
+                            device = _select_port(requested)
+                            connection = serial.Serial(
+                                device, _BAUD, timeout=1, write_timeout=1, rtscts=True
+                            )
                         connected_port = (requested, device)
                         if needs_reset:
                             self._set_status(connected=False, port=device, message="Восстановление дисплея")
@@ -430,13 +437,17 @@ class DisplayWorker:
                             timeout=1.0,
                         )
                     # An unplugged but idle screen should not remain "connected".
-                    if connection is not None and not any(
+                    if self._isolated:
+                        connection.call("present", connected_port[1])
+                    elif connection is not None and not any(
                         str(p.device).casefold() == connected_port[1].casefold() and _matches_screen(p)
                         for p in list_ports.comports()
                     ):
                         raise DeviceUnavailable("USB-дисплей отключён")
 
                 except Exception as exc:
+                    if not isinstance(exc, DeviceUnavailable):
+                        logging.warning("USB: %s: %s", type(exc).__name__, exc)
                     # A failed transfer leaves the screen contents uncertain.
                     # Preserve the newest submitted image, or retry the frame
                     # that was in flight once the device reconnects.

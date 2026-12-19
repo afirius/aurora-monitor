@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$InstallDir = (Split-Path -Parent $PSScriptRoot),
+    [string]$InstallDir = (Join-Path $env:ProgramFiles 'Aurora Monitor'),
     [string]$SourceExe = (Join-Path $PSScriptRoot 'dist\AuroraMonitor.exe'),
     [switch]$NoAutostart,
     [switch]$NoShortcuts,
@@ -8,6 +8,9 @@
 )
 
 $ErrorActionPreference = 'Stop'
+if ($UserMode -and -not $PSBoundParameters.ContainsKey('InstallDir')) {
+    $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Aurora Monitor'
+}
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $log = Join-Path $env:TEMP "AuroraMonitor-install-$stamp.log"
 
@@ -107,7 +110,7 @@ try {
         throw "Не найден собранный файл: $SourceExe. Сначала запустите build.ps1."
     }
     if (-not (Test-Path -LiteralPath $InstallDir)) {
-        throw "Не найден каталог установки: $InstallDir"
+        New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     }
 
     $chineseItems = @(

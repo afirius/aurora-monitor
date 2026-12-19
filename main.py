@@ -300,7 +300,7 @@ class App:
         self.weather.set_location(self.settings["city"], self.settings["latitude"],
                                   self.settings["longitude"])
         brightness = effective_brightness(self.settings)
-        self.display = DisplayWorker(port=self.settings["port"],
+        self.display = DisplayWorker(isolated=True, port=self.settings["port"],
                                      rotation=self.settings["rotation"],
                                      brightness=brightness)
         self.last_brightness = brightness
@@ -1600,7 +1600,7 @@ def main() -> None:
         import asyncio
 
         report = {
-            "version": "0.5.21",
+            "version": "0.5.22",
             "frozen": bool(getattr(sys, "frozen", False)),
             "elevated": is_elevated(),
             "resource_root": str(resource_root()),
@@ -1652,7 +1652,7 @@ def main() -> None:
     if already_running:
         return
     try:
-        logging.info("Запуск АВРОРЫ 0.5.21")
+        logging.info("Запуск АВРОРЫ 0.5.22")
         root = tk.Tk()
         if args.autostart:
             root.withdraw()
@@ -1672,4 +1672,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     main()
